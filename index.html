@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Katalog - FlipPlay</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <nav class="navbar">
+        <a href="index.html" class="navbar-brand">FlipPlay</a>
+        <div class="navbar-links" id="navbar-links">
+            <a href="login.html" class="btn btn-secondary">Login</a>
+            <a href="register.html" class="btn btn-primary">Register</a>
+        </div>
+    </nav>
+
+    <div class="container">
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+            <div>
+                <h1 style="font-size: 1.6rem;">Katalog FlipPlay</h1>
+                <p style="color: #94a3b8; font-size: 0.9rem; margin-top: 0.25rem;">
+                    Jelajahi koleksi film, anime, dan media terbaru.
+                </p>
+            </div>
+            <div style="display: flex; gap: 0.5rem;">
+                <input
+                    type="text"
+                    id="search-input"
+                    placeholder="Cari judul media..."
+                    style="padding: 0.5rem 0.75rem; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #f8fafc;"
+                >
+                <button id="search-btn" class="btn btn-primary">Cari</button>
+            </div>
+        </div>
+
+        <div id="status-message" class="loading">Memuat katalog media...</div>
+        <div id="media-grid" class="media-grid"></div>
+    </div>
+
+    <script src="config.js"></script>
+    <script>
+        const navbarLinks = document.getElementById('navbar-links');
+        const mediaGrid = document.getElementById('media-grid');
+        const statusMessage = document.getElementById('status-message');
+        const searchInput = document.getElementById('search-input');
+        const searchBtn = document.getElementById('search-btn');
+
+        function escapeHtml(value) {
+            const div = document.createElement('div');
+            div.textContent = value ?? '';
+            return div.innerHTML;
+        }
+
+        async function loadUserNavbar() {
+            const token = getToken();
+            if (!token) return;
+
+            try {
+                const response = await fetch(`${API_BASE_URL}/me`, {
+                    method: 'GET',
+                    headers: getAuthHeaders(false),
+                });
+
+                if (response.status === 401) {
+                    removeToken();
+                    return;
+                }
+
+                if (!response.ok) return;
+
+                const result = await response.json();
+                const user = result.user;
+
+                let linksHtml = `<span class="user-badge">${escapeHtml(user.name)} (${escapeHtml(user.role)})</span>`;
+
+                // Menu Creator Studio HANYA ditampilkan untuk role creator
+                if (user.role === 'creator') {
+                    linksHtml += `<a href="studio.html" class="btn btn-primary">Creator Studio</a>`;
+                }
+
+                linksHtml += `<button id="logout-btn" class="btn btn-danger">Logout</button>`;
+                navbarLinks.innerHTML = linksHtml;
+
+                document.getElementById('logout-btn').addEventListener('click', handleLogout);
+            } catch (error) {
+                console.error('Gagal memuat profil user:', error);
+            }
+        }
+
+        async function handleLogout() {
+            const btn = document.getElementById('logout-btn');
+            if (btn) {
+                btn.disabled = true;
+                btn.textContent = 'Logging out...';
+            }
+
+            try {
+                await fetch(`${API_BASE_URL}/auth/logout`, {
+                    method: 'POST',
+                    headers: getAuthHeaders(false),
+                });
+            } catch (error) {
+                console.error('Logout request error:', error);
+            } finally {
+                removeToken();
+                window.location.href = 'login.html';
+            }
+        }
+
+        async function loadMedia(keyword = '') {
+            statusMessage.className = 'loading';
+            statusMessage.textContent = 'Memuat katalog media...';
+            mediaGrid.innerHTML = '';
+
+            const url = keyword
+                ? `${API_BASE_URL}/media?title=${encodeURIComponent(keyword)}`
+                : `${API_BASE_URL}/media`;
+
+            try {
+                const response = await fetch(url, {
+                    headers: { 'Accept': 'application/json' },
+                });
+
+                if (!response.ok) {
+                    throw new Error('Gagal mengambil data dari server.');
+                }
+
+                const result = await response.json();
+                const items = result.data || [];
+
+                if (items.length === 0) {
+                    statusMessage.className = 'loading';
+                    statusMessage.textContent = 'Belum ada media yang tersedia.';
+                    return;
+                }
+
+                statusMessage.className = 'hidden';
+                mediaGrid.innerHTML = items.map(item => `
+                    <div class="media-card">
+                        ${item.thumbnail_url
+                            ? `<img class="media-thumb" src="${escapeHtml(item.thumbnail_url)}" alt="${escapeHtml(item.title)}">`
+                            : `<div class="media-thumb" style="display:flex;align-items:center;justify-content:center;color:#64748b;font-size:0.85rem;">No Thumbnail</div>`
+                        }
+                        <div class="media-body">
+                            <div class="media-title">${escapeHtml(item.title)}</div>
+                            <div class="media-meta">${escapeHtml(item.type)} &bull; ${escapeHtml(item.genre)} &bull; ⭐ ${escapeHtml(item.rating)}</div>
+                            <p class="media-desc">${escapeHtml(item.description || 'Tidak ada deskripsi.')}</p>
+                        </div>
+                    </div>
+                `).join('');
+            } catch (error) {
+                statusMessage.className = 'alert alert-error';
+                statusMessage.textContent = 'Gagal memuat katalog media. Pastikan server backend (php artisan serve) sedang berjalan.';
+            }
+        }
+
+        searchBtn.addEventListener('click', () => loadMedia(searchInput.value.trim()));
+        searchInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') loadMedia(searchInput.value.trim());
+        });
+
+        loadUserNavbar();
+        loadMedia();
+    </script>
+</body>
+</html>

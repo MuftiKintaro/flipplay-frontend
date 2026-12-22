@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Creator Studio - FlipPlay</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <nav class="navbar">
+        <a href="index.html" class="navbar-brand">FlipPlay</a>
+        <div class="navbar-links">
+            <a href="index.html" class="btn btn-secondary">Katalog</a>
+            <span id="user-badge" class="user-badge hidden"></span>
+            <button id="logout-btn" class="btn btn-danger hidden">Logout</button>
+        </div>
+    </nav>
+
+    <div class="container">
+        <div id="access-alert" class="alert alert-error hidden"></div>
+        <div id="loading-guard" class="loading">Memeriksa hak akses Creator Studio...</div>
+
+        <div id="studio-content" class="hidden">
+            <h1 style="font-size: 1.6rem; margin-bottom: 0.25rem;">Creator Studio</h1>
+            <p style="color: #94a3b8; font-size: 0.9rem; margin-bottom: 1.5rem;">
+                Kelola konten katalog FlipPlay dan unggah file thumbnail menggunakan FormData.
+            </p>
+
+            <!-- Form Tambah / Edit Media -->
+            <div class="card" style="margin-bottom: 2rem;">
+                <h2 id="form-title" style="font-size: 1.2rem; color: #38bdf8; margin-bottom: 1rem;">
+                    Tambah Konten Baru
+                </h2>
+                <div id="form-alert" class="alert hidden"></div>
+
+                <form id="media-form">
+                    <input type="hidden" id="media-id" value="">
+
+                    <div class="form-group">
+                        <label for="title">Judul Media *</label>
+                        <input type="text" id="title" name="title" placeholder="Contoh: Attack on Titan" required>
+                        <span class="error-text" id="error-title"></span>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem;">
+                        <div class="form-group">
+                            <label for="type">Tipe Media *</label>
+                            <input type="text" id="type" name="type" placeholder="Contoh: Anime / Movie / Manga" required>
+                            <span class="error-text" id="error-type"></span>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="genre">Genre *</label>
+                            <input type="text" id="genre" name="genre" placeholder="Contoh: Action" required>
+                            <span class="error-text" id="error-genre"></span>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="rating">Rating (0 - 10)</label>
+                            <input type="number" id="rating" name="rating" step="0.1" min="0" max="10" placeholder="8.5">
+                            <span class="error-text" id="error-rating"></span>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="description">Deskripsi</label>
+                        <textarea id="description" name="description" placeholder="Sinopsis singkat media..."></textarea>
+                        <span class="error-text" id="error-description"></span>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="thumbnail">Thumbnail (jpg, jpeg, png, webp — maks. 2 MB)</label>
+                        <input type="file" id="thumbnail" name="thumbnail" accept="image/png,image/jpeg,image/webp">
+                        <span class="error-text" id="error-thumbnail"></span>
+                    </div>
+
+                    <div style="display: flex; gap: 0.75rem;">
+                        <button type="submit" id="save-btn" class="btn btn-primary">Simpan Konten</button>
+                        <button type="button" id="cancel-edit-btn" class="btn btn-secondary hidden">Batal Edit</button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- Daftar Konten Creator Studio -->
+            <h2 style="font-size: 1.25rem; margin-bottom: 0.5rem;">Daftar Konten FlipPlay</h2>
+            <div id="list-status" class="loading">Memuat daftar konten...</div>
+            <div id="studio-grid" class="media-grid"></div>
+        </div>
+    </div>
+
+    <script src="config.js"></script>
+    <script>
+        const loadingGuard = document.getElementById('loading-guard');
+        const accessAlert = document.getElementById('access-alert');
+        const studioContent = document.getElementById('studio-content');
+        const userBadge = document.getElementById('user-badge');
+        const logoutBtn = document.getElementById('logout-btn');
+
+        const form = document.getElementById('media-form');
+        const formTitle = document.getElementById('form-title');
+        const formAlert = document.getElementById('form-alert');
+        const mediaIdInput = document.getElementById('media-id');
+        const saveBtn = document.getElementById('save-btn');
+        const cancelEditBtn = document.getElementById('cancel-edit-btn');
+
+        const listStatus = document.getElementById('list-status');
+        const studioGrid = document.getElementById('studio-grid');
+
+        let studioItems = [];
+
+        function escapeHtml(value) {
+            const div = document.createElement('div');
+            div.textContent = value ?? '';
+            return div.innerHTML;
+        }
+
+        function clearFormErrors() {
+            formAlert.className = 'alert hidden';
+            formAlert.textContent = '';
+            document.querySelectorAll('.error-text').forEach(el => el.textContent = '');
+        }
+
+        function resetFormMode() {
+            form.reset();
+            mediaIdInput.value = '';
+            formTitle.textContent = 'Tambah Konten Baru';
+            saveBtn.textContent = 'Simpan Konten';
+            cancelEditBtn.classList.add('hidden');
+            clearFormErrors();
+        }
+
+        function showAccessDenied(message, redirectUrl = null) {
+            loadingGuard.classList.add('hidden');
+            studioContent.classList.add('hidden');
+            accessAlert.textContent = message;
+            accessAlert.classList.remove('hidden');
+
+            if (redirectUrl) {
+                setTimeout(() => {
+                    window.location.href = redirectUrl;
+                }, 1500);
+            }
+        }
+
+        async function checkCreatorAccess() {
+            const token = getToken();
+            if (!token) {
+                showAccessDenied('Anda belum login. Mengalihkan ke halaman login...', 'login.html');
+                return false;
+            }
+
+            try {
+                const response = await fetch(`${API_BASE_URL}/me`, {
+                    headers: getAuthHeaders(false),
+                });
+
+                if (response.status === 401) {
+                    removeToken();
+                    showAccessDenied('Sesi login telah berakhir. Mengalihkan ke halaman login...', 'login.html');
+                    return false;
+                }
+
+                const result = await response.json();
+                const user = result.user;
+
+                userBadge.textContent = `${user.name} (${user.role})`;
+                userBadge.classList.remove('hidden');
+                logoutBtn.classList.remove('hidden');
+
+                if (user.role !== 'creator') {
+                    showAccessDenied('403 Forbidden: Akun Anda tidak memiliki role creator untuk mengakses Creator Studio.', 'index.html');
+                    return false;
+                }
+
+                loadingGuard.classList.add('hidden');
+                studioContent.classList.remove('hidden');
+                return true;
+            } catch (error) {
+                showAccessDenied('Gagal memverifikasi akses ke server API.');
+                return false;
+            }
+        }
+
+        async function loadStudioContents() {
+            listStatus.className = 'loading';
+            listStatus.textContent = 'Memuat daftar konten...';
+            studioGrid.innerHTML = '';
+
+            try {
+                const response = await fetch(`${API_BASE_URL}/creator/studio`, {
+                    headers: getAuthHeaders(false),
+                });
+
+                if (response.status === 401) {
+                    removeToken();
+                    showAccessDenied('Sesi login telah berakhir. Silakan login kembali.', 'login.html');
+                    return;
+                }
+
+                if (response.status === 403) {
+                    showAccessDenied('Akses ditolak. Hanya creator yang dapat membuka halaman ini.', 'index.html');
+                    return;
+                }
+
+                if (!response.ok) {
+                    throw new Error('Gagal memuat konten studio.');
+                }
+
+                const result = await response.json();
+                studioItems = result.contents || [];
+
+                if (studioItems.length === 0) {
+                    listStatus.className = 'loading';
+                    listStatus.textContent = 'Belum ada konten. Tambahkan konten pertama Anda melalui form di atas.';
+                    return;
+                }
+
+                listStatus.className = 'hidden';
+                studioGrid.innerHTML = studioItems.map(item => `
+                    <div class="media-card">
+                        ${item.thumbnail_url
+                            ? `<img class="media-thumb" src="${escapeHtml(item.thumbnail_url)}" alt="${escapeHtml(item.title)}">`
+                            : `<div class="media-thumb" style="display:flex;align-items:center;justify-content:center;color:#64748b;font-size:0.85rem;">No Thumbnail</div>`
+                        }
+                        <div class="media-body">
+                            <div class="media-title">${escapeHtml(item.title)}</div>
+                            <div class="media-meta">${escapeHtml(item.type)} &bull; ${escapeHtml(item.genre)} &bull; ⭐ ${escapeHtml(item.rating)}</div>
+                            <p class="media-desc">${escapeHtml(item.description || 'Tidak ada deskripsi.')}</p>
+                        </div>
+                        <div class="media-actions">
+                            <button class="btn btn-warning" style="flex:1;" onclick="startEdit(${item.id})">Edit</button>
+                            <button class="btn btn-danger" style="flex:1;" onclick="deleteMedia(${item.id})">Hapus</button>
+                        </div>
+                    </div>
+                `).join('');
+            } catch (error) {
+                listStatus.className = 'alert alert-error';
+                listStatus.textContent = 'Gagal memuat daftar konten Creator Studio.';
+            }
+        }
+
+        window.startEdit = function(id) {
+            const item = studioItems.find(m => m.id === id);
+            if (!item) return;
+
+            clearFormErrors();
+            mediaIdInput.value = item.id;
+            document.getElementById('title').value = item.title || '';
+            document.getElementById('type').value = item.type || '';
+            document.getElementById('genre').value = item.genre || '';
+            document.getElementById('rating').value = item.rating ?? '';
+            document.getElementById('description').value = item.description || '';
+            document.getElementById('thumbnail').value = '';
+
+            formTitle.textContent = `Edit Konten: ${item.title}`;
+            saveBtn.textContent = 'Update Konten';
+            cancelEditBtn.classList.remove('hidden');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        };
+
+        window.deleteMedia = async function(id) {
+            if (!confirm('Yakin ingin menghapus konten ini?')) return;
+
+            try {
+                const response = await fetch(`${API_BASE_URL}/creator/media/${id}`, {
+                    method: 'DELETE',
+                    headers: getAuthHeaders(false),
+                });
+
+                if (response.status === 401) {
+                    removeToken();
+                    window.location.href = 'login.html';
+                    return;
+                }
+
+                if (!response.ok) {
+                    alert('Gagal menghapus konten.');
+                    return;
+                }
+
+                loadStudioContents();
+            } catch (error) {
+                alert('Gagal terhubung ke server API.');
+            }
+        };
+
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            clearFormErrors();
+
+            const mediaId = mediaIdInput.value;
+            const isEdit = Boolean(mediaId);
+            const formData = new FormData(form);
+
+            // Jika file tidak dipilih saat edit, hapus key thumbnail agar validasi Laravel aman
+            const fileInput = document.getElementById('thumbnail');
+            if (!fileInput.files || fileInput.files.length === 0) {
+                formData.delete('thumbnail');
+            }
+
+            // Method spoofing untuk PATCH multipart/form-data di Laravel
+            let url = `${API_BASE_URL}/creator/media`;
+            if (isEdit) {
+                formData.append('_method', 'PATCH');
+                url = `${API_BASE_URL}/creator/media/${mediaId}`;
+            }
+
+            saveBtn.disabled = true;
+            saveBtn.textContent = isEdit ? 'Mengupdate...' : 'Menyimpan...';
+
+            try {
+                // PENTING: jangan set Content-Type manual saat memakai FormData
+                const response = await fetch(url, {
+                    method: 'POST',
+                    headers: getAuthHeaders(false),
+                    body: formData,
+                });
+
+                const result = await response.json();
+
+                if (response.status === 401) {
+                    removeToken();
+                    window.location.href = 'login.html';
+                    return;
+                }
+
+                if (response.status === 422 && result.errors) {
+                    Object.entries(result.errors).forEach(([field, messages]) => {
+                        const errorEl = document.getElementById(`error-${field}`);
+                        if (errorEl) errorEl.textContent = messages[0];
+                    });
+                    return;
+                }
+
+                if (!response.ok) {
+                    formAlert.className = 'alert alert-error';
+                    formAlert.textContent = result.message || 'Gagal menyimpan konten.';
+                    return;
+                }
+
+                resetFormMode();
+                formAlert.className = 'alert alert-success';
+                formAlert.textContent = isEdit ? 'Konten berhasil diperbarui!' : 'Konten baru berhasil ditambahkan!';
+                loadStudioContents();
+            } catch (error) {
+                formAlert.className = 'alert alert-error';
+                formAlert.textContent = 'Gagal terhubung ke server API.';
+            } finally {
+                saveBtn.disabled = false;
+                saveBtn.textContent = mediaIdInput.value ? 'Update Konten' : 'Simpan Konten';
+            }
+        });
+
+        cancelEditBtn.addEventListener('click', resetFormMode);
+
+        logoutBtn.addEventListener('click', async () => {
+            logoutBtn.disabled = true;
+            logoutBtn.textContent = 'Logging out...';
+
+            try {
+                await fetch(`${API_BASE_URL}/auth/logout`, {
+                    method: 'POST',
+                    headers: getAuthHeaders(false),
+                });
+            } catch (error) {
+                console.error('Logout error:', error);
+            } finally {
+                removeToken();
+                window.location.href = 'login.html';
+            }
+        });
+
+        (async () => {
+            const allowed = await checkCreatorAccess();
+            if (allowed) {
+                await loadStudioContents();
+            }
+        })();
+    </script>
+</body>
+</html>
