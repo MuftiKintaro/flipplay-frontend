@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Profil & Koleksi - FlipPlay</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <nav class="navbar">
+        <a href="index.html" class="navbar-brand">FlipPlay</a>
+        <div class="navbar-links">
+            <a href="index.html" class="btn btn-secondary">Katalog</a>
+            <a href="studio.html" id="studio-link" class="btn btn-primary hidden">Creator Studio</a>
+            <button id="logout-btn" class="btn btn-danger">Logout</button>
+        </div>
+    </nav>
+
+    <div class="container">
+        <div id="alert-box" class="alert hidden"></div>
+        <div id="loading-text" class="loading">Memuat profil dan koleksi...</div>
+
+        <!-- Kartu Profil User -->
+        <div id="profile-card" class="card hidden" style="margin-bottom: 2rem;">
+            <h1 style="font-size: 1.5rem; color: #38bdf8; margin-bottom: 0.75rem;">Profil Saya</h1>
+            <p><strong>Nama:</strong> <span id="user-name"></span></p>
+            <p><strong>Email:</strong> <span id="user-email"></span></p>
+            <p><strong>Role:</strong> <span id="user-role" class="user-badge"></span></p>
+        </div>
+
+        <!-- Daftar My Collection -->
+        <div id="collection-section" class="hidden">
+            <h2 style="font-size: 1.3rem; margin-bottom: 1rem;">My Collection</h2>
+            <div id="collection-status" class="loading hidden"></div>
+            <div id="collection-grid" class="media-grid"></div>
+        </div>
+    </div>
+
+    <script src="config.js"></script>
+    <script>
+        const loadingText = document.getElementById('loading-text');
+        const alertBox = document.getElementById('alert-box');
+        const profileCard = document.getElementById('profile-card');
+        const collectionSection = document.getElementById('collection-section');
+        const collectionStatus = document.getElementById('collection-status');
+        const collectionGrid = document.getElementById('collection-grid');
+        const studioLink = document.getElementById('studio-link');
+        const logoutBtn = document.getElementById('logout-btn');
+
+        let currentUserId = null;
+
+        function escapeHtml(value) {
+            const div = document.createElement('div');
+            div.textContent = value ?? '';
+            return div.innerHTML;
+        }
+
+        function showAlert(message, type = 'error') {
+            alertBox.className = `alert alert-${type}`;
+            alertBox.textContent = message;
+            alertBox.classList.remove('hidden');
+        }
+
+        async function loadProfileAndCollection() {
+            const token = getToken();
+            if (!token) {
+                window.location.href = 'login.html';
+                return;
+            }
+
+            try {
+                // 1. Ambil profil dari /api/me
+                const meRes = await fetch(`${API_BASE_URL}/me`, {
+                    headers: getAuthHeaders(false),
+                });
+
+                if (meRes.status === 401) {
+                    removeToken();
+                    window.location.href = 'login.html';
+                    return;
+                }
+
+                const meData = await meRes.json();
+                const user = meData.user;
+                currentUserId = user.id;
+
+                document.getElementById('user-name').textContent = user.name;
+                document.getElementById('user-email').textContent = user.email;
+                document.getElementById('user-role').textContent = user.role;
+
+                if (user.role === 'creator') {
+                    studioLink.classList.remove('hidden');
+                }
+
+                loadingText.classList.add('hidden');
+                profileCard.classList.remove('hidden');
+                collectionSection.classList.remove('hidden');
+
+                // 2. Ambil My Collection dari /api/users/{id}/collection
+                await loadCollection(currentUserId);
+            } catch (error) {
+                loadingText.classList.add('hidden');
+                showAlert('Gagal memuat data profil dari server.');
+            }
+        }
+
+        async function loadCollection(userId) {
+            collectionStatus.className = 'loading';
+            collectionStatus.textContent = 'Memuat koleksi...';
+            collectionStatus.classList.remove('hidden');
+            collectionGrid.innerHTML = '';
+
+            try {
+                const res = await fetch(`${API_BASE_URL}/users/${userId}/collection`, {
+                    headers: getAuthHeaders(false),
+                });
+
+                if (!res.ok) throw new Error('Gagal mengambil koleksi.');
+
+                const result = await res.json();
+                const items = result.data?.media_collection || result.media_collection || [];
+
+                if (items.length === 0) {
+                    collectionStatus.textContent = 'Koleksi kamu masih kosong. Tambahkan media dari halaman Katalog!';
+                    return;
+                }
+
+                collectionStatus.classList.add('hidden');
+                collectionGrid.innerHTML = items.map(item => `
+                    <div class="media-card">
+                        ${item.thumbnail_url
+                            ? `<img class="media-thumb" src="${escapeHtml(item.thumbnail_url)}" alt="${escapeHtml(item.title)}">`
+                            : `<div class="media-thumb" style="display:flex;align-items:center;justify-content:center;color:#64748b;">No Thumbnail</div>`
+                        }
+                        <div class="media-body">
+                            <div class="media-title">${escapeHtml(item.title)}</div>
+                            <div class="media-meta">${escapeHtml(item.type)} &bull; ${escapeHtml(item.genre)} &bull; ⭐ ${escapeHtml(item.rating)}</div>
+                        </div>
+                        <div class="media-actions">
+                            <button class="btn btn-danger" style="width:100%;" onclick="removeFromCollection(${item.id})">
+                                Hapus dari Koleksi
+                            </button>
+                        </div>
+                    </div>
+                `).join('');
+            } catch (error) {
+                collectionStatus.className = 'alert alert-error';
+                collectionStatus.textContent = 'Gagal memuat daftar koleksi.';
+            }
+        }
+
+        window.removeFromCollection = async function(mediaId) {
+            if (!confirm('Hapus media ini dari koleksi kamu?')) return;
+
+            try {
+                const res = await fetch(`${API_BASE_URL}/users/${currentUserId}/collection/${mediaId}`, {
+                    method: 'DELETE',
+                    headers: getAuthHeaders(false),
+                });
+
+                if (!res.ok) {
+                    showAlert('Gagal menghapus media dari koleksi.');
+                    return;
+                }
+
+                showAlert('Media berhasil dihapus dari koleksi.', 'success');
+                await loadCollection(currentUserId);
+            } catch (error) {
+                showAlert('Gagal terhubung ke server.');
+            }
+        };
+
+        logoutBtn.addEventListener('click', async () => {
+            try {
+                await fetch(`${API_BASE_URL}/auth/logout`, {
+                    method: 'POST',
+                    headers: getAuthHeaders(false),
+                });
+            } finally {
+                removeToken();
+                window.location.href = 'login.html';
+            }
+        });
+
+        loadProfileAndCollection();
+    </script>
+</body>
+</html>
